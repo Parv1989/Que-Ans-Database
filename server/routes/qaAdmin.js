@@ -64,9 +64,9 @@ function getField(row, aliases) {
 // GET /api/admin/qa/sample-csv - downloadable template
 router.get('/sample-csv', (req, res) => {
   const sample =
-    'question,answer,detailedAnswer,keywords,Image link,category,className,bookName,chapterName\n' +
-    '"Where does King Vikram live?","King Vikram lived in Ujjain.","King Vikramaditya was a legendary emperor of ancient India whose capital was Ujjain. He was renowned for his wisdom, justice, and valor.","vikram;king vikram;ujjain","https://example.com/vikram.png",history,"Class 3","Ripples","Chapter 4"\n' +
-    '"What is photosynthesis?","Photosynthesis is the process by which green plants make food using sunlight.","Photosynthesis is the biochemical process where plants convert light energy from the sun, water, and carbon dioxide into glucose and oxygen using chlorophyll.","sunlight;plants food;chlorophyll","",science,"Class 4","Science Explorer","Chapter 2"\n';
+    'question,answer,detailedAnswer,keywords,Image link,Question Image,category,className,bookName,chapterName,questionHeading,questionType,choices,marks\n' +
+    '"Change the singular noun Penny to its plural form.","Pennies","","plural noun;singular to plural","","",grammar,"Class 1","English Reader","Chapter 2","A. Change the singular nouns to plural nouns","fill-blank","",1\n' +
+    '"Which word is a plural noun?","Geese","","plural noun","","",grammar,"Class 1","English Reader","Chapter 2","B. Choose the plural noun","multiple-choice","Goose;Geese;Foot;Feet",1\n';
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="qa-template.csv"');
   res.send(sample);
@@ -99,7 +99,7 @@ router.get('/export-csv', async (req, res) => {
       return collator.compare(a.question || '', b.question || '');
     });
 
-    const headers = ['question', 'answer', 'detailedAnswer', 'keywords', 'Image link', 'category', 'className', 'bookName', 'chapterName'];
+    const headers = ['question', 'answer', 'detailedAnswer', 'keywords', 'Image link', 'Question Image', 'category', 'className', 'bookName', 'chapterName', 'questionHeading', 'questionType', 'choices', 'marks'];
     const rows = items.map((doc) => {
       const kw = (doc.keywords || []).join(';');
       return [
@@ -108,10 +108,15 @@ router.get('/export-csv', async (req, res) => {
         csvEscape(doc.detailedAnswer || ''),
         csvEscape(kw),
         csvEscape(doc.imageUrl || ''),
+        csvEscape(doc.questionImageUrl || ''),
         csvEscape(doc.category || 'general'),
         csvEscape(doc.className || 'Class 3'),
         csvEscape(doc.bookName || 'General'),
-        csvEscape(doc.chapterName || 'Chapter 1')
+        csvEscape(doc.chapterName || 'Chapter 1'),
+        csvEscape(doc.questionHeading || ''),
+        csvEscape(doc.questionType || 'short-answer'),
+        csvEscape((doc.choices || []).join(';')),
+        csvEscape(doc.marks || 1)
       ].join(',');
     });
 
@@ -187,7 +192,42 @@ router.post('/bulk-upload', upload.single('file'), async (req, res) => {
       'questionImageUrl', 'Question Image', 'Question image', 'question_image', 'questionImage', 'q_image'
     ]);
 
-    toInsert.push({ question, answer, detailedAnswer, keywords, category, className, bookName, chapterName, imageUrl, questionImageUrl });
+    const questionHeading = getField(row, ['questionHeading', 'heading', 'sectionHeading', 'section', 'groupHeading']);
+    const rawQuestionType = getField(row, ['questionType', 'type', 'format']).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+    const questionTypeAliases = {
+      short: 'short-answer',
+      descriptive: 'short-answer',
+      'short answer': 'short-answer',
+      'fill in the blank': 'fill-blank',
+      'fill in blank': 'fill-blank',
+      'fill-in-the-blank': 'fill-blank',
+      blank: 'fill-blank',
+      mcq: 'multiple-choice',
+      'multiple choice': 'multiple-choice',
+      'true false': 'true-false',
+      'true/false': 'true-false',
+      tf: 'true-false'
+    };
+    const questionType = questionTypeAliases[rawQuestionType] || rawQuestionType || 'short-answer';
+    if (!['short-answer', 'fill-blank', 'multiple-choice', 'true-false'].includes(questionType)) {
+      skipped.push({ row: idx + 2, reason: `Unsupported question type: ${rawQuestionType}` });
+      return;
+    }
+    const choices = [...new Map(getField(row, ['choices', 'options', 'answerChoices'])
+      .split(';').map((choice) => choice.trim()).filter(Boolean)
+      .map((choice) => [choice.toLowerCase(), choice])).values()];
+    const marksRaw = Number(getField(row, ['marks', 'mark', 'points']) || 1);
+    const marks = Number.isFinite(marksRaw) && marksRaw >= 1 ? Math.round(marksRaw) : 1;
+    if (questionType === 'multiple-choice' && (choices.length < 2 || !choices.some((choice) => choice.toLowerCase() === answer.toLowerCase()))) {
+      skipped.push({ row: idx + 2, reason: 'Multiple-choice rows need at least two choices including the answer' });
+      return;
+    }
+    if (questionType === 'true-false' && !['true', 'false'].includes(answer.trim().toLowerCase())) {
+      skipped.push({ row: idx + 2, reason: 'True/false answer must be True or False' });
+      return;
+    }
+
+    toInsert.push({ question, answer, detailedAnswer, keywords, category, className, bookName, chapterName, imageUrl, questionImageUrl, questionHeading, questionType, choices, marks });
   });
 
   let inserted = [];
@@ -233,6 +273,7 @@ router.get('/', async (req, res) => {
       const safeSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
         { question: { $regex: safeSearch, $options: 'i' } },
+        { questionHeading: { $regex: safeSearch, $options: 'i' } },
         { answer: { $regex: safeSearch, $options: 'i' } },
         { detailedAnswer: { $regex: safeSearch, $options: 'i' } },
         { keywords: { $regex: safeSearch, $options: 'i' } },
@@ -277,9 +318,21 @@ router.get('/', async (req, res) => {
 // POST /api/admin/qa  { question, answer, detailedAnswer, keywords[], category, className, bookName, chapterName, imageUrl }
 router.post('/', async (req, res) => {
   try {
-    const { question, answer, detailedAnswer, keywords = [], category, className, bookName, chapterName, imageUrl, questionImageUrl } = req.body;
+    const { question, answer, detailedAnswer, keywords = [], category, className, bookName, chapterName, imageUrl, questionImageUrl, questionHeading = '', questionType = 'short-answer', choices = [], marks = 1 } = req.body;
     if (!question || !answer) {
       return res.status(400).json({ error: 'Question and answer are both required' });
+    }
+    const normalizedChoices = Array.isArray(choices)
+      ? [...new Map(choices.map((choice) => String(choice).trim()).filter(Boolean).map((choice) => [choice.toLowerCase(), choice])).values()]
+      : [];
+    if (!['short-answer', 'fill-blank', 'multiple-choice', 'true-false'].includes(questionType)) {
+      return res.status(400).json({ error: 'Unsupported question type' });
+    }
+    if (questionType === 'multiple-choice' && (normalizedChoices.length < 2 || !normalizedChoices.some((choice) => choice.toLowerCase() === answer.trim().toLowerCase()))) {
+      return res.status(400).json({ error: 'Multiple-choice questions need at least two choices, including the correct answer' });
+    }
+    if (questionType === 'true-false' && !['true', 'false'].includes(answer.trim().toLowerCase())) {
+      return res.status(400).json({ error: 'True/false answer must be True or False' });
     }
     const doc = await QA.create({
       question: question.trim(),
@@ -291,7 +344,11 @@ router.post('/', async (req, res) => {
       bookName: bookName ? bookName.trim() : 'General',
       chapterName: chapterName ? chapterName.trim() : 'Chapter 1',
       imageUrl: imageUrl ? imageUrl.trim() : '',
-      questionImageUrl: questionImageUrl ? questionImageUrl.trim() : ''
+      questionImageUrl: questionImageUrl ? questionImageUrl.trim() : '',
+      questionHeading: questionHeading.trim(),
+      questionType,
+      choices: normalizedChoices,
+      marks: Math.max(1, Math.round(Number(marks) || 1))
     });
     invalidateQACache();
     res.status(201).json(doc);
@@ -303,7 +360,7 @@ router.post('/', async (req, res) => {
 // PUT /api/admin/qa/:id
 router.put('/:id', async (req, res) => {
   try {
-    const { question, answer, detailedAnswer, keywords, category, className, bookName, chapterName, imageUrl, questionImageUrl } = req.body;
+    const { question, answer, detailedAnswer, keywords, category, className, bookName, chapterName, imageUrl, questionImageUrl, questionHeading, questionType, choices, marks } = req.body;
     const update = {};
     if (question !== undefined) update.question = question.trim();
     if (answer !== undefined) update.answer = answer.trim();
@@ -315,6 +372,31 @@ router.put('/:id', async (req, res) => {
     if (chapterName !== undefined) update.chapterName = chapterName.trim();
     if (imageUrl !== undefined) update.imageUrl = imageUrl.trim();
     if (questionImageUrl !== undefined) update.questionImageUrl = questionImageUrl.trim();
+    if (questionHeading !== undefined) update.questionHeading = questionHeading.trim();
+    if (questionType !== undefined) {
+      if (!['short-answer', 'fill-blank', 'multiple-choice', 'true-false'].includes(questionType)) {
+        return res.status(400).json({ error: 'Unsupported question type' });
+      }
+      update.questionType = questionType;
+    }
+    if (choices !== undefined) {
+      update.choices = Array.isArray(choices)
+        ? [...new Map(choices.map((choice) => String(choice).trim()).filter(Boolean).map((choice) => [choice.toLowerCase(), choice])).values()]
+        : [];
+    }
+    if (marks !== undefined) update.marks = Math.max(1, Math.round(Number(marks) || 1));
+
+    const current = await QA.findById(req.params.id).select('answer questionType choices').lean();
+    if (!current) return res.status(404).json({ error: 'Entry not found' });
+    const nextAnswer = update.answer || current.answer;
+    const nextType = update.questionType || current.questionType || 'short-answer';
+    const nextChoices = update.choices || current.choices || [];
+    if (nextType === 'multiple-choice' && (nextChoices.length < 2 || !nextChoices.some((choice) => choice.toLowerCase() === nextAnswer.trim().toLowerCase()))) {
+      return res.status(400).json({ error: 'Multiple-choice questions need at least two choices, including the correct answer' });
+    }
+    if (nextType === 'true-false' && !['true', 'false'].includes(nextAnswer.trim().toLowerCase())) {
+      return res.status(400).json({ error: 'True/false answer must be True or False' });
+    }
 
     const doc = await QA.findByIdAndUpdate(req.params.id, update, { new: true });
     if (!doc) return res.status(404).json({ error: 'Entry not found' });

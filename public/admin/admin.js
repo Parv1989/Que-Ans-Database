@@ -406,6 +406,9 @@ function renderQuestionCardHTML(item, qNum = null) {
         </div>
         <div class="q">${formatText(item.question)}</div>
         <div class="a">${formatText(item.answer)}</div>
+        ${(item.questionHeading || item.questionType || item.marks > 1) ? `<div class="tags"><span class="tag">${escapeHtml(item.questionType || 'short-answer')}</span>${item.questionHeading ? `<span class="tag">${escapeHtml(item.questionHeading)}</span>` : ''}<span class="tag">${Number(item.marks) || 1} mark${Number(item.marks) === 1 ? '' : 's'}</span></div>` : ''}
+        ${item.choices && item.choices.length ? `<div class="field-hint">Choices: ${item.choices.map(escapeHtml).join(' · ')}</div>` : ''}
+        ${item.questionImageUrl ? `<div class="field-hint">Question image: ${escapeHtml(item.questionImageUrl)}</div>` : ''}
         ${item.detailedAnswer ? `<div class="detailed-a" style="font-size:0.8rem; color:#4b5563; background:#f9fafb; border-left:3px solid #10b981; padding:0.3rem 0.55rem; margin-top:0.35rem; border-radius:4px;"><strong>💡 Detailed Answer (Explain simply):</strong> ${formatText(item.detailedAnswer)}</div>` : ''}
         ${renderAdminMediaThumb(item.imageUrl)}
         ${item.keywords && item.keywords.length ? `<div class="tags">${item.keywords.map((k) => `<span class="tag">${escapeHtml(k)}</span>`).join('')}</div>` : ''}
@@ -724,6 +727,14 @@ document.getElementById('qaAnswer').addEventListener('input', () => {
   updateFormulaPreview('qaAnswer', 'qaAnswerPreview');
 });
 const qaDetailedAnswerEl = document.getElementById('qaDetailedAnswer');
+const qaQuestionTypeEl = document.getElementById('qaQuestionType');
+const qaChoicesField = document.getElementById('qaChoicesField');
+const qaChoicesEl = document.getElementById('qaChoices');
+function updateQuestionTypeFields() {
+  if (!qaQuestionTypeEl || !qaChoicesField) return;
+  qaChoicesField.classList.toggle('hidden', qaQuestionTypeEl.value !== 'multiple-choice');
+}
+if (qaQuestionTypeEl) qaQuestionTypeEl.addEventListener('change', updateQuestionTypeFields);
 if (qaDetailedAnswerEl) {
   qaDetailedAnswerEl.addEventListener('input', () => {
     updateFormulaPreview('qaDetailedAnswer', 'qaDetailedAnswerPreview');
@@ -732,6 +743,8 @@ if (qaDetailedAnswerEl) {
 
 function openQAModal(item = null, prefill = null) {
   document.getElementById('qaModalTitle').textContent = item ? 'Edit question' : 'Add a question';
+  const saveAndAddBtn = document.getElementById('qaSaveAndAddBtn');
+  if (saveAndAddBtn) saveAndAddBtn.classList.toggle('hidden', Boolean(item || prefill || resolvingQueryText));
   document.getElementById('qaId').value = item ? item._id : '';
   document.getElementById('qaQuestion').value = item ? item.question : (prefill ? prefill.question : '');
   document.getElementById('qaAnswer').value = item ? item.answer : '';
@@ -741,11 +754,17 @@ function openQAModal(item = null, prefill = null) {
   document.getElementById('qaClassName').value = item ? (item.className || 'Class 3') : (prefill ? prefill.className || 'Class 3' : 'Class 3');
   document.getElementById('qaBookName').value = item ? (item.bookName || 'Ripples') : (prefill ? prefill.bookName || 'General' : 'Ripples');
   document.getElementById('qaChapterName').value = item ? (item.chapterName || 'Chapter 1') : (prefill ? prefill.chapterName || 'Chapter 1' : 'Chapter 1');
+  document.getElementById('qaQuestionHeading').value = item ? (item.questionHeading || '') : '';
+  if (qaQuestionTypeEl) qaQuestionTypeEl.value = item ? (item.questionType || 'short-answer') : 'short-answer';
+  if (qaChoicesEl) qaChoicesEl.value = item && item.choices ? item.choices.join('\n') : '';
+  document.getElementById('qaMarks').value = item ? (item.marks || 1) : 1;
   document.getElementById('qaKeywords').value = item && item.keywords ? item.keywords.join(', ') : '';
   document.getElementById('qaCategory').value = item ? item.category : '';
   const mediaUrlVal = item ? (item.imageUrl || '') : '';
   document.getElementById('qaImageUrl').value = mediaUrlVal;
+  document.getElementById('qaQuestionImageUrl').value = item ? (item.questionImageUrl || '') : '';
   updateQAMediaPreview(mediaUrlVal);
+  updateQuestionTypeFields();
 
   updateFormulaPreview('qaQuestion', 'qaQuestionPreview');
   updateFormulaPreview('qaAnswer', 'qaAnswerPreview');
@@ -767,20 +786,37 @@ document.getElementById('qaCancelBtn').addEventListener('click', () => {
 qaForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const id = document.getElementById('qaId').value;
+  const saveAndAddAnother = !id && e.submitter && e.submitter.id === 'qaSaveAndAddBtn';
+  const questionType = qaQuestionTypeEl ? qaQuestionTypeEl.value : 'short-answer';
+  const answer = document.getElementById('qaAnswer').value.trim();
+  const choices = qaChoicesEl ? qaChoicesEl.value.split(/\r?\n/).map((choice) => choice.trim()).filter(Boolean) : [];
+  if (questionType === 'multiple-choice' && (new Set(choices.map((choice) => choice.toLowerCase())).size < 2 || !choices.some((choice) => choice.toLowerCase() === answer.toLowerCase()))) {
+    alert('Multiple-choice questions need at least two choices, including the correct answer.');
+    return;
+  }
+  if (questionType === 'true-false' && !['true', 'false'].includes(answer.toLowerCase())) {
+    alert('For True or False questions, enter True or False as the answer.');
+    return;
+  }
   const payload = {
     question: document.getElementById('qaQuestion').value,
-    answer: document.getElementById('qaAnswer').value,
+    answer,
     detailedAnswer: qaDetailedAnswerEl ? qaDetailedAnswerEl.value.trim() : '',
     className: document.getElementById('qaClassName').value,
     bookName: document.getElementById('qaBookName').value,
     chapterName: document.getElementById('qaChapterName').value,
+    questionHeading: document.getElementById('qaQuestionHeading').value.trim(),
+    questionType,
+    choices,
+    marks: document.getElementById('qaMarks').value,
     keywords: document
       .getElementById('qaKeywords')
       .value.split(',')
       .map((k) => k.trim())
       .filter(Boolean),
     category: document.getElementById('qaCategory').value,
-    imageUrl: document.getElementById('qaImageUrl').value
+    imageUrl: document.getElementById('qaImageUrl').value,
+    questionImageUrl: document.getElementById('qaQuestionImageUrl').value.trim()
   };
 
   const url = id ? `${API_BASE}/admin/qa/${id}` : `${API_BASE}/admin/qa`;
@@ -807,8 +843,25 @@ qaForm.addEventListener('submit', async (e) => {
     }
   }
 
-  qaModal.classList.add('hidden');
   loadQAList(document.getElementById('qaSearch').value);
+  if (saveAndAddAnother) {
+    document.getElementById('qaId').value = '';
+    document.getElementById('qaQuestion').value = '';
+    document.getElementById('qaAnswer').value = '';
+    if (qaDetailedAnswerEl) qaDetailedAnswerEl.value = '';
+    if (qaChoicesEl) qaChoicesEl.value = '';
+    document.getElementById('qaKeywords').value = '';
+    document.getElementById('qaImageUrl').value = '';
+    document.getElementById('qaQuestionImageUrl').value = '';
+    updateQAMediaPreview('');
+    updateFormulaPreview('qaQuestion', 'qaQuestionPreview');
+    updateFormulaPreview('qaAnswer', 'qaAnswerPreview');
+    if (qaDetailedAnswerEl) updateFormulaPreview('qaDetailedAnswer', 'qaDetailedAnswerPreview');
+    document.getElementById('qaQuestion').focus();
+    return;
+  }
+
+  qaModal.classList.add('hidden');
 });
 
 // ---------- QA Media (Image / Video / YouTube / Vimeo) Helpers & Upload ----------
@@ -981,6 +1034,37 @@ if (qaMediaFileInput) {
       }
     } finally {
       qaMediaFileInput.value = '';
+    }
+  });
+}
+
+const qaQuestionImageFileInput = document.getElementById('qaQuestionImageFileInput');
+const qaQuestionImageUploadStatus = document.getElementById('qaQuestionImageUploadStatus');
+if (qaQuestionImageFileInput) {
+  qaQuestionImageFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (qaQuestionImageUploadStatus) {
+      qaQuestionImageUploadStatus.style.display = 'block';
+      qaQuestionImageUploadStatus.textContent = `⏳ Uploading "${file.name}"...`;
+    }
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await authedFetch(`${API_BASE}/admin/qa/upload-media`, { method: 'POST', body: formData });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Upload failed');
+      }
+      const data = await res.json();
+      document.getElementById('qaQuestionImageUrl').value = data.fileUrl;
+      qaQuestionImageUploadStatus.textContent = `✅ Uploaded ${data.fileName}`;
+      setTimeout(() => { if (qaQuestionImageUploadStatus) qaQuestionImageUploadStatus.style.display = 'none'; }, 3000);
+    } catch (err) {
+      console.error('Question image upload failed:', err);
+      if (qaQuestionImageUploadStatus) qaQuestionImageUploadStatus.textContent = `❌ Upload failed: ${err.message}`;
+    } finally {
+      qaQuestionImageFileInput.value = '';
     }
   });
 }

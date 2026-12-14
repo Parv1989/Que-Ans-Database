@@ -12,6 +12,27 @@ const QASchema = new mongoose.Schema(
       required: true,
       trim: true
     },
+    // Shared exercise metadata used by printable and interactive academic tools.
+    questionHeading: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    questionType: {
+      type: String,
+      enum: ['short-answer', 'fill-blank', 'multiple-choice', 'true-false'],
+      default: 'short-answer',
+      index: true
+    },
+    choices: {
+      type: [String],
+      default: []
+    },
+    marks: {
+      type: Number,
+      min: 1,
+      default: 1
+    },
     // Detailed educational answer stored in database, shown when user clicks "Explain simply"
     detailedAnswer: {
       type: String,

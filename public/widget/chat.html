@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Book Help Chat</title>
-  <link rel="stylesheet" href="chatbot.css?v=2.3" />
+  <link rel="stylesheet" href="chatbot.css?v=2.5" />
 </head>
 
 <body>
@@ -359,6 +359,7 @@
 
             <div class="form-group">
               <label for="worksheetCountInput">Number of questions in worksheet:</label>
+              <span class="worksheet-count-hint">Questions sharing a heading are kept together, so a complete activity may make the final count slightly higher.</span>
               <div class="worksheet-count-row">
                 <input id="worksheetCountInput" type="number" min="1" max="50" value="5"
                   class="worksheet-number-input" />
@@ -614,6 +615,10 @@
                   <button type="button" class="tp-filter-chip active" data-type="all">All</button>
                   <button type="button" class="tp-filter-chip" data-type="diagram">🖼️ Diagrams</button>
                   <button type="button" class="tp-filter-chip" data-type="text">📝 Text Only</button>
+                  <button type="button" class="tp-filter-chip" data-type="multiple-choice">☑️ MCQ</button>
+                  <button type="button" class="tp-filter-chip" data-type="true-false">↔️ True/False</button>
+                  <button type="button" class="tp-filter-chip" data-type="fill-blank">✍️ Fill Blank</button>
+                  <button type="button" class="tp-filter-chip" data-type="short-answer">💬 Short Answer</button>
                 </div>
               </div>
 
@@ -1171,7 +1176,7 @@
   </div>
 
   <script src="TweenMax.min.js"></script>
-  <script src="chatbot.js?v=2.4"></script>
+  <script src="chatbot.js?v=2.5"></script>
 </body>
 
 </html>

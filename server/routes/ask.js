@@ -32,7 +32,7 @@ router.get('/worksheet-questions', async (req, res) => {
     }
 
     const questions = await QA.find(query)
-      .select('question answer imageUrl questionImageUrl className bookName chapterName')
+      .select('question answer imageUrl questionImageUrl className bookName chapterName questionHeading questionType choices marks')
       .lean();
 
     res.json({

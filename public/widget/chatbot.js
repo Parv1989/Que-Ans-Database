@@ -1116,7 +1116,9 @@ async function exportStudyNotes() {
             question: q.question,
             answer: q.answer,
             isAi: false,
-            imageUrl: q.imageUrl || q.questionImageUrl || ''
+            imageUrl: q.imageUrl || q.questionImageUrl || '',
+            questionHeading: q.questionHeading || '',
+            chapterName: q.chapterName || currentChapter || ''
           });
         }
       });
@@ -1141,7 +1143,16 @@ async function exportStudyNotes() {
   const chapLabel = (currentChapter && currentChapter !== 'All Chapters') ? ` • Chapter: ${currentChapter}` : '';
 
   let itemsHtml = '';
+  let previousNotesHeading = '';
   qaPairs.forEach((item, idx) => {
+    const heading = (item.questionHeading || '').trim();
+    const headingKey = heading
+      ? `${(item.chapterName || '').trim().toLocaleLowerCase()}::${heading.toLocaleLowerCase()}`
+      : '';
+    if (heading && headingKey !== previousNotesHeading) {
+      itemsHtml += `<div style="margin:1rem 0 0.55rem;padding:0.45rem 0.7rem;border-left:4px solid #6366f1;border-radius:0 7px 7px 0;background:#eef2ff;color:#312e81;font-weight:800;">${formatText(heading)}</div>`;
+    }
+    previousNotesHeading = headingKey;
     itemsHtml += `
       <div class="note-card">
         <div class="q-title"><span class="q-num">Q${idx + 1}.</span> ${formatText(item.question)}</div>
@@ -1466,6 +1477,77 @@ let currentWorksheetQuestions = [];
 let includeAnswersState = false;
 let toastTimeout = null;
 
+function questionHeadingKey(question, index = 0) {
+  const heading = (question.questionHeading || '').trim();
+  if (!heading) return `question:${question._id || index}`;
+  return [question.className, question.bookName, question.chapterName, heading]
+    .map((value) => (value || '').trim().toLocaleLowerCase()).join('::');
+}
+
+function groupQuestionsByHeading(questions) {
+  const groups = [];
+  const headingGroups = new Map();
+  (questions || []).forEach((question, index) => {
+    const heading = (question.questionHeading || '').trim();
+    if (!heading) {
+      groups.push({ heading: '', questions: [question], key: questionHeadingKey(question, index) });
+      return;
+    }
+    const normalizedHeading = questionHeadingKey(question, index);
+    let group = headingGroups.get(normalizedHeading);
+    if (!group) {
+      group = { heading, questions: [], key: `heading:${normalizedHeading}` };
+      headingGroups.set(normalizedHeading, group);
+      groups.push(group);
+    }
+    group.questions.push(question);
+  });
+  return groups;
+}
+
+function pickHeadingGroups(questions, requestedCount) {
+  const shuffledGroups = groupQuestionsByHeading(questions).sort(() => 0.5 - Math.random());
+  const selected = [];
+  for (const group of shuffledGroups) {
+    selected.push(...group.questions);
+    if (selected.length >= requestedCount) break;
+  }
+  return selected;
+}
+
+function shuffleQuestionGroups(questions) {
+  return groupQuestionsByHeading(questions).sort(() => 0.5 - Math.random()).flatMap((group) => group.questions);
+}
+
+function getQuestionGroupRange(questions, index) {
+  const question = questions[index];
+  const heading = (question.questionHeading || '').trim();
+  if (!heading) return { start: index, end: index + 1 };
+  const key = questionHeadingKey(question, index);
+  let start = index;
+  let end = index + 1;
+  while (start > 0) {
+    const previous = questions[start - 1];
+    const previousKey = questionHeadingKey(previous, start - 1);
+    if (previousKey !== key) break;
+    start -= 1;
+  }
+  while (end < questions.length) {
+    const next = questions[end];
+    const nextKey = questionHeadingKey(next, end);
+    if (nextKey !== key) break;
+    end += 1;
+  }
+  return { start, end };
+}
+
+function renderQuestionChoices(question) {
+  const type = question.questionType || 'short-answer';
+  const choices = type === 'true-false' ? ['True', 'False'] : (question.choices || []);
+  if (type !== 'multiple-choice' && type !== 'true-false') return '';
+  return `<div class="activity-question-choices">${choices.map((choice, index) => `<span>${type === 'multiple-choice' ? `${String.fromCharCode(65 + index)}. ` : ''}${formatText(choice)}</span>`).join('')}</div>`;
+}
+
 function showWorksheetToast(msg) {
   if (!worksheetToast) return;
   worksheetToast.textContent = msg;
@@ -1560,9 +1642,8 @@ function generateWorksheet() {
   const desiredCount = Math.max(1, Math.min(parseInt(worksheetCountInput.value, 10) || 5, allPoolQuestions.length));
   includeAnswersState = worksheetIncludeAnswers ? worksheetIncludeAnswers.checked : false;
 
-  // Shuffle and pick requested count
-  const shuffled = [...allPoolQuestions].sort(() => 0.5 - Math.random());
-  currentWorksheetQuestions = shuffled.slice(0, desiredCount);
+  // Select complete heading groups so multi-part exercises stay together.
+  currentWorksheetQuestions = pickHeadingGroups(allPoolQuestions, desiredCount);
 
   renderWorksheetPaper();
 
@@ -1628,7 +1709,18 @@ function renderWorksheetPaper() {
 
   worksheetPaperQuestions.innerHTML = '';
 
-  currentWorksheetQuestions.forEach((q, idx) => {
+  let questionNumber = 0;
+  groupQuestionsByHeading(currentWorksheetQuestions).forEach((group) => {
+    const activity = document.createElement('div');
+    activity.className = group.heading ? 'worksheet-activity-group' : 'worksheet-single-question';
+    if (group.heading) {
+      const heading = document.createElement('div');
+      heading.className = 'activity-group-heading';
+      heading.innerHTML = formatText(group.heading);
+      activity.appendChild(heading);
+    }
+    group.questions.forEach((q) => {
+    const idx = questionNumber++;
     const card = document.createElement('div');
     card.className = 'worksheet-q-item';
     card.dataset.id = q._id;
@@ -1658,6 +1750,8 @@ function renderWorksheetPaper() {
       </div>
     ` : '';
 
+    const choicesHtml = renderQuestionChoices(q);
+    const isObjective = ['multiple-choice', 'true-false'].includes(q.questionType);
     const answerHtml = includeAnswersState ? `
       <div class="worksheet-ans-box">
         <div class="worksheet-ans-text">
@@ -1665,7 +1759,7 @@ function renderWorksheetPaper() {
         </div>
         ${answerImgHtml}
       </div>
-    ` : `
+    ` : isObjective ? '' : `
       <div class="ruled-lines">
         <div class="ruled-line"><span class="ruled-prefix">Ans.</span></div>
         <div class="ruled-line"></div>
@@ -1684,6 +1778,7 @@ function renderWorksheetPaper() {
           </button>
         </div>
       </div>
+      ${choicesHtml}
       ${questionImgHtml}
       ${answerHtml}
     `;
@@ -1695,7 +1790,9 @@ function renderWorksheetPaper() {
       });
     }
 
-    worksheetPaperQuestions.appendChild(card);
+    activity.appendChild(card);
+    });
+    worksheetPaperQuestions.appendChild(activity);
   });
 }
 
@@ -1703,10 +1800,15 @@ function replaceQuestionAtIndex(index) {
   // Current question IDs in worksheet
   const currentIds = new Set(currentWorksheetQuestions.map((q) => q._id));
   // Available pool of questions NOT in current worksheet
-  const unusedPool = allPoolQuestions.filter((q) => !currentIds.has(q._id));
+  const currentQuestion = currentWorksheetQuestions[index];
+  const currentHeadingKey = currentQuestion ? questionHeadingKey(currentQuestion, index) : '';
+  const unusedPool = allPoolQuestions.filter((q) => {
+    if (currentIds.has(q._id)) return false;
+    return !currentQuestion || !currentQuestion.questionHeading || questionHeadingKey(q) === currentHeadingKey;
+  });
 
   if (unusedPool.length === 0) {
-    showWorksheetToast(`⚠️ No more unused questions in this chapter! All ${allPoolQuestions.length} are in use.`);
+    showWorksheetToast(currentQuestion && currentQuestion.questionHeading ? '⚠️ No unused replacement remains under this heading.' : `⚠️ No more unused questions in this chapter! All ${allPoolQuestions.length} are in use.`);
     return;
   }
 
@@ -1721,8 +1823,7 @@ function replaceQuestionAtIndex(index) {
 function shuffleAllQuestions() {
   if (allPoolQuestions.length === 0) return;
   const count = currentWorksheetQuestions.length;
-  const shuffled = [...allPoolQuestions].sort(() => 0.5 - Math.random());
-  currentWorksheetQuestions = shuffled.slice(0, count);
+  currentWorksheetQuestions = pickHeadingGroups(allPoolQuestions, count);
   renderWorksheetPaper();
   showWorksheetToast('🔀 All questions reshuffled!');
 }
@@ -1999,23 +2100,20 @@ async function loadTestPaperQuestions() {
 
       // Initialize or preserve manual configs
       manualQuestionConfigs.clear();
+      const defaultSections = getAutoTestPaperSections(false);
+      const defaultConfigById = new Map();
+      Object.entries(defaultSections).forEach(([section, sectionQuestions]) => {
+        sectionQuestions.forEach((question) => defaultConfigById.set(question._id || question.question, {
+          section,
+          marks: question.assignedMark || question.marks || 1
+        }));
+      });
       allTestPoolQuestions.forEach((q, idx) => {
-        let sec = 'A';
-        let mrk = 1;
-        if (q.imageUrl && q.imageUrl.trim()) {
-          sec = 'C';
-          mrk = 5;
-        } else if (idx % 3 === 1) {
-          sec = 'B';
-          mrk = 2;
-        } else if (idx % 3 === 2) {
-          sec = 'B';
-          mrk = 3;
-        }
+        const defaults = defaultConfigById.get(q._id || q.question) || { section: 'A', marks: q.marks || 1 };
         manualQuestionConfigs.set(q._id || String(idx), {
           selected: true,
-          section: sec,
-          marks: mrk,
+          section: defaults.section,
+          marks: defaults.marks,
           question: q
         });
       });
@@ -2185,22 +2283,45 @@ if (tpSaveCustomQBtn) {
 }
 
 // Auto Distribution Preview Calculation
-function updateAutoDistributionPreview() {
-  if (!tpAutoDistributionPreview || allTestPoolQuestions.length === 0) return;
+function getAutoTestPaperSections(randomize = false) {
+  const groups = groupQuestionsByHeading(allTestPoolQuestions);
+  if (randomize) groups.sort(() => 0.5 - Math.random());
 
-  const totalAvailable = allTestPoolQuestions.length;
-  const diagrams = allTestPoolQuestions.filter(q => q.imageUrl && q.imageUrl.trim());
+  const imageGroups = groups.filter((group) => group.questions.some((q) => (q.questionImageUrl || q.imageUrl || '').trim()));
+  const objectiveGroups = groups.filter((group) => group.questions.every((q) => ['multiple-choice', 'true-false', 'fill-blank'].includes(q.questionType || 'short-answer')) && !imageGroups.includes(group));
+  const shortAnswerGroups = groups.filter((group) => !imageGroups.includes(group) && !objectiveGroups.includes(group));
 
-  let cCount = Math.min(diagrams.length, targetMaxMarks >= 50 ? 3 : (targetMaxMarks >= 30 ? 2 : 1));
-  if (totalAvailable <= 2) cCount = Math.min(diagrams.length, 1);
-
-  const remainingCount = totalAvailable - cCount;
-  let bCount = Math.max(0, Math.floor(remainingCount / 2));
-  if (totalAvailable <= 4 && remainingCount > 0) bCount = 1;
-  let aCount = Math.max(0, remainingCount - bCount);
+  let imageGroupLimit = Math.min(imageGroups.length, targetMaxMarks >= 50 ? 3 : (targetMaxMarks >= 30 ? 2 : 1));
+  if (groups.length <= 2) imageGroupLimit = Math.min(imageGroups.length, 1);
+  const sectionGroups = { A: [...objectiveGroups], B: [], C: imageGroups.slice(0, imageGroupLimit), D: [] };
+  const otherImageGroups = imageGroups.slice(imageGroupLimit);
+  const remainingShortGroups = [...shortAnswerGroups, ...otherImageGroups];
+  if (randomize) remainingShortGroups.sort(() => 0.5 - Math.random());
+  const bGroupCount = Math.floor(remainingShortGroups.length / 2);
+  sectionGroups.B = remainingShortGroups.slice(0, bGroupCount);
+  sectionGroups.A.push(...remainingShortGroups.slice(bGroupCount));
 
   const bMark = targetMaxMarks >= 30 ? 3 : 2;
-  const estMarks = (aCount * 1) + (bCount * bMark) + (cCount * 5);
+  const flatten = (section, defaultMark) => sectionGroups[section].flatMap((group) => group.questions.map((q) => ({
+    ...q,
+    assignedMark: Number(q.marks) >= 1 ? Number(q.marks) : defaultMark
+  })));
+  return {
+    A: flatten('A', 1),
+    B: flatten('B', bMark),
+    C: flatten('C', 5),
+    D: flatten('D', 4)
+  };
+}
+
+function updateAutoDistributionPreview() {
+  if (!tpAutoDistributionPreview || allTestPoolQuestions.length === 0) return;
+  const sections = getAutoTestPaperSections(false);
+  const aCount = sections.A.length;
+  const bCount = sections.B.length;
+  const cCount = sections.C.length;
+  const estMarks = [...sections.A, ...sections.B, ...sections.C].reduce((sum, q) => sum + q.assignedMark, 0);
+  const totalAvailable = allTestPoolQuestions.length;
 
   let noteHtml = '';
   if (totalAvailable < 6 && targetMaxMarks >= 25) {
@@ -2209,7 +2330,7 @@ function updateAutoDistributionPreview() {
 
   tpAutoDistributionPreview.innerHTML = `
     <strong>📋 Auto Distribution Plan (100% Unique Questions):</strong><br>
-    Section A: <strong>${aCount} Qs (1M each)</strong> | Section B: <strong>${bCount} Qs (${bMark}M each)</strong> | Section C: <strong>${cCount} Qs (5M diagram)</strong><br>
+    Section A: <strong>${aCount} Qs</strong> | Section B: <strong>${bCount} Qs</strong> | Section C: <strong>${cCount} Qs</strong><br>
     Estimated Marks: <strong>${estMarks} Marks</strong> (${totalAvailable} unique questions used, zero duplicates!)
     ${noteHtml}
   `;
@@ -2218,33 +2339,11 @@ function updateAutoDistributionPreview() {
 // Auto Mode: Distribute Questions strictly without ANY duplicates
 function distributeAutoTestPaperQuestions() {
   if (allTestPoolQuestions.length === 0) return;
-
-  const pool = [...allTestPoolQuestions].sort(() => 0.5 - Math.random());
-  const diagrams = pool.filter(q => q.imageUrl && q.imageUrl.trim());
-
-  testPaperSectionA = [];
-  testPaperSectionB = [];
-  testPaperSectionC = [];
-  testPaperSectionD = [];
-
-  let cCount = Math.min(diagrams.length, targetMaxMarks >= 50 ? 3 : (targetMaxMarks >= 30 ? 2 : 1));
-  if (pool.length <= 2) cCount = Math.min(diagrams.length, 1);
-
-  const secC = diagrams.slice(0, cCount);
-  const usedIds = new Set(secC.map(q => q._id || q.question));
-  const remaining = pool.filter(q => !usedIds.has(q._id || q.question));
-
-  const bMark = (targetMaxMarks >= 30) ? 3 : 2;
-  let bCount = Math.floor(remaining.length / 2);
-  if (pool.length <= 4 && remaining.length > 0) bCount = 1;
-
-  const secB = remaining.slice(0, bCount);
-  const usedBIds = new Set([...usedIds, ...secB.map(q => q._id || q.question)]);
-  const secA = pool.filter(q => !usedBIds.has(q._id || q.question));
-
-  testPaperSectionC = secC.map(q => ({ ...q, assignedMark: 5 }));
-  testPaperSectionB = secB.map(q => ({ ...q, assignedMark: bMark }));
-  testPaperSectionA = secA.map(q => ({ ...q, assignedMark: 1 }));
+  const sections = getAutoTestPaperSections(true);
+  testPaperSectionA = sections.A;
+  testPaperSectionB = sections.B;
+  testPaperSectionC = sections.C;
+  testPaperSectionD = sections.D;
 }
 
 // Manual Mode: Render question cards with Search & Filter, Checkbox, Section & Custom Marks
@@ -2263,9 +2362,11 @@ function renderManualQuestionsList() {
     const textMatch = !manualSearchKeyword || (q.question && q.question.toLowerCase().includes(manualSearchKeyword)) || (q.answer && q.answer.toLowerCase().includes(manualSearchKeyword));
     if (!textMatch) return false;
 
-    const hasImg = Boolean(q.imageUrl && q.imageUrl.trim());
+    const hasImg = Boolean((q.questionImageUrl || q.imageUrl || '').trim());
     if (manualTypeFilter === 'diagram' && !hasImg) return false;
     if (manualTypeFilter === 'text' && hasImg) return false;
+    if (['multiple-choice', 'true-false', 'fill-blank', 'short-answer'].includes(manualTypeFilter)
+      && (q.questionType || 'short-answer') !== manualTypeFilter) return false;
 
     return true;
   });
@@ -2284,7 +2385,7 @@ function renderManualQuestionsList() {
     item.className = `tp-manual-item ${conf.selected ? 'selected' : ''}`;
     item.dataset.qid = qId;
 
-    const hasImg = Boolean(q.imageUrl && q.imageUrl.trim());
+    const hasImg = Boolean((q.questionImageUrl || q.imageUrl || '').trim());
     const isCustom = Boolean(q.isCustom);
 
     item.innerHTML = `
@@ -2293,6 +2394,8 @@ function renderManualQuestionsList() {
         <div class="tp-manual-q-text">${idx + 1}. ${formatText(q.question)}</div>
         <div class="tp-manual-q-meta">
           ${hasImg ? '<span class="tp-manual-diagram-tag">🖼️ Diagram Question</span>' : ''}
+          ${q.questionHeading ? `<span class="tp-manual-diagram-tag" style="background:#eef2ff;color:#4338ca;">${escapeHtml(q.questionHeading)}</span>` : ''}
+          <span class="tp-manual-diagram-tag" style="background:#f1f5f9;color:#475569;">${escapeHtml(q.questionType || 'short-answer')}</span>
           ${isCustom ? '<span class="tp-manual-diagram-tag" style="background:#fef3c7; color:#b45309;">⭐ Custom Question</span>' : ''}
           <span>Chapter: ${q.chapterName || currentChapter || 'Chapter 1'}</span>
         </div>
@@ -2325,6 +2428,17 @@ function renderManualQuestionsList() {
     secSelect.addEventListener('change', () => {
       conf.section = secSelect.value;
       manualQuestionConfigs.set(qId, conf);
+      const heading = (q.questionHeading || '').trim();
+      const headingKey = questionHeadingKey(q);
+      if (heading) {
+        allTestPoolQuestions.forEach((relatedQuestion) => {
+          if (questionHeadingKey(relatedQuestion) !== headingKey) return;
+          const relatedId = relatedQuestion._id || relatedQuestion.question;
+          const relatedConf = manualQuestionConfigs.get(relatedId);
+          if (relatedConf) relatedConf.section = conf.section;
+        });
+      }
+      renderManualQuestionsList();
       updateManualSummary();
     });
 
@@ -2390,6 +2504,10 @@ function buildManualSections() {
       }
     }
   });
+  testPaperSectionA = groupQuestionsByHeading(testPaperSectionA).flatMap((group) => group.questions);
+  testPaperSectionB = groupQuestionsByHeading(testPaperSectionB).flatMap((group) => group.questions);
+  testPaperSectionC = groupQuestionsByHeading(testPaperSectionC).flatMap((group) => group.questions);
+  testPaperSectionD = groupQuestionsByHeading(testPaperSectionD).flatMap((group) => group.questions);
 }
 
 // Render dynamic examination sheet with in-place editing, reordering, and layout format
@@ -2428,7 +2546,19 @@ function renderTestPaperSheet() {
       </div>
     `;
 
+    let previousHeading = '';
     questionsList.forEach((q, idx) => {
+      const groupRange = getQuestionGroupRange(questionsList, idx);
+      const isGroupStart = idx === groupRange.start;
+      const heading = (q.questionHeading || '').trim();
+      const normalizedHeading = questionHeadingKey(q, idx);
+      if (heading && normalizedHeading !== previousHeading) {
+        if (previousHeading) html += '</div>';
+        html += `<div class="testpaper-activity-group"><div class="activity-group-heading testpaper-activity-heading">${formatText(heading)}</div>`;
+      } else if (!heading && previousHeading) {
+        html += '</div>';
+      }
+      previousHeading = normalizedHeading;
       const mark = q.assignedMark || defaultMark;
       
       // Calculate lines count based on mark
@@ -2441,8 +2571,8 @@ function renderTestPaperSheet() {
       html += `
         <div class="tp-q-item" data-sec="${sectionLetter}" data-idx="${idx}">
           <div class="tp-q-hover-tools no-print">
-            ${idx > 0 ? `<button type="button" class="tp-tool-mini-btn" onclick="window.reorderTestQuestion('${sectionLetter}', ${idx}, -1)" title="Move Up">⬆️</button>` : ''}
-            ${idx < questionsList.length - 1 ? `<button type="button" class="tp-tool-mini-btn" onclick="window.reorderTestQuestion('${sectionLetter}', ${idx}, 1)" title="Move Down">⬇️</button>` : ''}
+            ${isGroupStart && idx > 0 ? `<button type="button" class="tp-tool-mini-btn" onclick="window.reorderTestQuestion('${sectionLetter}', ${idx}, -1)" title="Move activity up">⬆️</button>` : ''}
+            ${isGroupStart && groupRange.end < questionsList.length ? `<button type="button" class="tp-tool-mini-btn" onclick="window.reorderTestQuestion('${sectionLetter}', ${idx}, 1)" title="Move activity down">⬇️</button>` : ''}
             <button type="button" class="tp-tool-mini-btn delete-btn" onclick="window.deleteTestQuestion('${sectionLetter}', ${idx})" title="Remove Question">🗑️</button>
           </div>
           <div class="tp-q-head">
@@ -2452,19 +2582,21 @@ function renderTestPaperSheet() {
             </div>
             <div class="tp-q-mark tp-editable" contenteditable="true" spellcheck="false">[${mark}]</div>
           </div>
-          ${q.imageUrl ? `<div class="tp-q-diagram"><img src="${q.imageUrl}" alt="Diagram" /></div>` : ''}
-          <div class="tp-answer-lines">${linesDotted}</div>
+          ${(q.questionImageUrl || q.imageUrl) ? `<div class="tp-q-diagram"><img src="${q.questionImageUrl || q.imageUrl}" alt="Question diagram" /></div>` : ''}
+          ${renderQuestionChoices(q)}
+          ${['multiple-choice', 'true-false'].includes(q.questionType) ? '' : `<div class="tp-answer-lines">${linesDotted}</div>`}
           ${testPaperAnswerKeyState ? `<div class="tp-answer-box"><strong>Model Answer:</strong> <span class="tp-editable" contenteditable="true" spellcheck="false">${formatText(q.answer)}</span></div>` : ''}
         </div>
       `;
     });
+    if (previousHeading && questionsList[questionsList.length - 1].questionHeading) html += '</div>';
 
     return html;
   }
 
-  const secAHtml = buildSectionBlock('A', 'SECTION A: VERY SHORT ANSWER QUESTIONS (1 Mark Each)', testPaperSectionA, 1);
-  const secBHtml = buildSectionBlock('B', 'SECTION B: SHORT ANSWER & CONCEPTUAL QUESTIONS (2-3 Marks Each)', testPaperSectionB, 2);
-  const secCHtml = buildSectionBlock('C', 'SECTION C: LONG ANSWER & DIAGRAM QUESTIONS (5 Marks Each)', testPaperSectionC, 5);
+  const secAHtml = buildSectionBlock('A', 'SECTION A: OBJECTIVE & VERY SHORT ANSWER QUESTIONS', testPaperSectionA, 1);
+  const secBHtml = buildSectionBlock('B', 'SECTION B: SHORT ANSWER & CONCEPTUAL QUESTIONS', testPaperSectionB, 2);
+  const secCHtml = buildSectionBlock('C', 'SECTION C: LONG ANSWER & DIAGRAM QUESTIONS', testPaperSectionC, 5);
   const secDHtml = buildSectionBlock('D', 'SECTION D: CASE-BASED & APPLICATION QUESTIONS', testPaperSectionD, 4);
 
   // Dynamic Total Marks
@@ -2477,7 +2609,14 @@ function renderTestPaperSheet() {
     let keyIdx = 1;
     const allOrdered = [...testPaperSectionA, ...testPaperSectionB, ...testPaperSectionC, ...testPaperSectionD];
     let keyItemsHtml = '';
+    let previousKeyHeading = '';
     allOrdered.forEach(q => {
+      const heading = (q.questionHeading || '').trim();
+      const headingKey = questionHeadingKey(q);
+      if (heading && headingKey !== previousKeyHeading) {
+        keyItemsHtml += `<div class="activity-group-heading testpaper-activity-heading">${formatText(heading)}</div>`;
+      }
+      previousKeyHeading = headingKey;
       keyItemsHtml += `
         <div style="margin-bottom:0.75rem; border-bottom:1px dotted #ccc; padding-bottom:0.4rem;">
           <div style="font-weight:700; color:#111;">Q${keyIdx++}. ${formatText(q.question)} <span style="float:right; color:#ea580c;">[${q.assignedMark} Mark(s)]</span></div>
@@ -2547,12 +2686,18 @@ window.reorderTestQuestion = function(secLetter, idx, dir) {
   else if (secLetter === 'C') targetArr = testPaperSectionC;
   else targetArr = testPaperSectionD;
 
-  const targetIdx = idx + dir;
-  if (targetIdx < 0 || targetIdx >= targetArr.length) return;
-
-  const temp = targetArr[idx];
-  targetArr[idx] = targetArr[targetIdx];
-  targetArr[targetIdx] = temp;
+  const source = getQuestionGroupRange(targetArr, idx);
+  if (dir < 0) {
+    if (source.start === 0) return;
+    const previous = getQuestionGroupRange(targetArr, source.start - 1);
+    const block = targetArr.splice(source.start, source.end - source.start);
+    targetArr.splice(previous.start, 0, ...block);
+  } else {
+    if (source.end >= targetArr.length) return;
+    const next = getQuestionGroupRange(targetArr, source.end);
+    const block = targetArr.splice(source.start, source.end - source.start);
+    targetArr.splice(source.start + (next.end - next.start), 0, ...block);
+  }
 
   renderTestPaperSheet();
 };
@@ -2579,10 +2724,10 @@ function switchExamSet(newSet) {
 
   // Shuffle order inside each section for Set B and Set C
   if (newSet !== 'A') {
-    testPaperSectionA = [...testPaperSectionA].sort(() => 0.5 - Math.random());
-    testPaperSectionB = [...testPaperSectionB].sort(() => 0.5 - Math.random());
-    testPaperSectionC = [...testPaperSectionC].sort(() => 0.5 - Math.random());
-    testPaperSectionD = [...testPaperSectionD].sort(() => 0.5 - Math.random());
+    testPaperSectionA = shuffleQuestionGroups(testPaperSectionA);
+    testPaperSectionB = shuffleQuestionGroups(testPaperSectionB);
+    testPaperSectionC = shuffleQuestionGroups(testPaperSectionC);
+    testPaperSectionD = shuffleQuestionGroups(testPaperSectionD);
   }
 
   renderTestPaperSheet();
@@ -2713,10 +2858,10 @@ if (testPaperShuffleBtn) {
     if (testPaperCurrentMode === 'auto') {
       distributeAutoTestPaperQuestions();
     } else {
-      testPaperSectionA = [...testPaperSectionA].sort(() => 0.5 - Math.random());
-      testPaperSectionB = [...testPaperSectionB].sort(() => 0.5 - Math.random());
-      testPaperSectionC = [...testPaperSectionC].sort(() => 0.5 - Math.random());
-      testPaperSectionD = [...testPaperSectionD].sort(() => 0.5 - Math.random());
+      testPaperSectionA = shuffleQuestionGroups(testPaperSectionA);
+      testPaperSectionB = shuffleQuestionGroups(testPaperSectionB);
+      testPaperSectionC = shuffleQuestionGroups(testPaperSectionC);
+      testPaperSectionD = shuffleQuestionGroups(testPaperSectionD);
     }
     renderTestPaperSheet();
   });
@@ -2796,6 +2941,8 @@ async function openLessonPlanModal() {
         const qRes = await fetch(`${API_URL}/worksheet-questions?className=${encodeURIComponent(currentClass || 'Class 3')}&bookName=${encodeURIComponent(currentBook || 'Ripples')}&chapterName=${encodeURIComponent(currentChapter || 'All Chapters')}`);
         const qData = await qRes.json();
         const qs = qData.questions || [];
+        const lessonQuestionPool = qs.filter((q) => !['multiple-choice', 'true-false', 'fill-blank'].includes(q.questionType));
+        const lessonQuestionsForPlan = lessonQuestionPool.length > 0 ? lessonQuestionPool : qs;
         const unitTitle = (currentChapter && currentChapter !== 'All Chapters') ? currentChapter : (currentBook || 'Curriculum Unit');
         activeDbPedagogy = {
           chapterName: unitTitle,
@@ -2809,7 +2956,7 @@ async function openLessonPlanModal() {
               `Enhance concept recall with diagrams, viva voce, and collaborative group discussions.`
             ],
             priorKnowledge: `Foundational concepts of ${currentBook} and natural phenomena from earlier grades.`,
-            essentialQuestions: qs.length > 0 ? qs.slice(0, 3).map(q => q.question) : [
+            essentialQuestions: lessonQuestionsForPlan.length > 0 ? lessonQuestionsForPlan.slice(0, 3).map(q => q.question) : [
               `What are the most essential concepts in ${unitTitle}?`,
               `How does this chapter connect to real-life observations?`
             ],
@@ -3302,8 +3449,30 @@ document.querySelectorAll('.mode-card').forEach((card) => {
     document.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('active'));
     card.classList.add('active');
     quizMode = card.dataset.mode;
+    updateQuizAvailability();
   });
 });
+
+function getQuizQuestionsForSelectedMode() {
+  if (quizMode !== 'mcq') return currentQuizPool;
+  return currentQuizPool.filter((q) => {
+    if (q.questionType === 'true-false') return ['true', 'false'].includes((q.answer || '').trim().toLowerCase());
+    if (q.questionType !== 'multiple-choice') return false;
+    const choices = Array.isArray(q.choices) ? q.choices : [];
+    return new Set(choices.map((choice) => choice.trim().toLowerCase())).size >= 2
+      && choices.some((choice) => choice.trim().toLowerCase() === (q.answer || '').trim().toLowerCase());
+  });
+}
+
+function updateQuizAvailability() {
+  if (!quizAvailInfo || !startQuizRunBtn) return;
+  const available = getQuizQuestionsForSelectedMode().length;
+  const modeLabel = quizMode === 'mcq' ? 'MCQ / True-False' : 'flashcard';
+  quizAvailInfo.innerHTML = available < 2
+    ? `Only <strong>${available}</strong> ${modeLabel} question${available === 1 ? '' : 's'} available. Add matching structured questions in the admin panel or switch practice mode.`
+    : `Found <strong>${available}</strong> ${modeLabel} questions.<br>We'll pick up to 5 questions to test your knowledge!`;
+  startQuizRunBtn.disabled = available < 2;
+}
 
 async function openQuizModal() {
   if (!quizModal) return;
@@ -3329,18 +3498,7 @@ async function openQuizModal() {
     const res = await fetch(url);
     const data = await res.json();
     currentQuizPool = (data.questions || []).filter((q) => q.question && q.answer);
-
-    if (currentQuizPool.length < 2) {
-      if (quizAvailInfo) {
-        quizAvailInfo.innerHTML = `⚠️ Only <strong>${currentQuizPool.length}</strong> question found for this selection.<br>Please select another Class / Book or add more questions in the admin panel to play the quiz!`;
-      }
-      if (startQuizRunBtn) startQuizRunBtn.disabled = true;
-    } else {
-      if (quizAvailInfo) {
-        quizAvailInfo.innerHTML = `Found <strong>${currentQuizPool.length}</strong> questions in this chapter.<br>We'll pick up to 5 questions to test your knowledge!`;
-      }
-      if (startQuizRunBtn) startQuizRunBtn.disabled = false;
-    }
+    updateQuizAvailability();
   } catch (err) {
     if (quizAvailInfo) quizAvailInfo.textContent = 'Could not load chapter questions. Please try again.';
   }
@@ -3351,10 +3509,11 @@ function closeQuizModal() {
 }
 
 function startQuizRun() {
-  if (currentQuizPool.length < 2) return;
+  const eligibleQuestions = getQuizQuestionsForSelectedMode();
+  if (eligibleQuestions.length < 2) return;
 
   // Shuffle and pick 5 (or pool length)
-  const shuffled = [...currentQuizPool].sort(() => 0.5 - Math.random());
+  const shuffled = [...eligibleQuestions].sort(() => 0.5 - Math.random());
   quizQuestions = shuffled.slice(0, Math.min(5, shuffled.length));
 
   quizCurrentIndex = 0;
@@ -3387,7 +3546,7 @@ function renderQuizQuestion() {
   }
 
   if (quizQuestionText) {
-    quizQuestionText.innerHTML = formatText(q.question);
+    quizQuestionText.innerHTML = `${q.questionHeading ? `<span class="quiz-question-heading">${formatText(q.questionHeading)}</span>` : ''}${formatText(q.question)}`;
   }
 
   // Diagram check
@@ -3417,31 +3576,24 @@ function renderMcqOptions(currentQ) {
   if (!quizOptionsContainer) return;
   quizOptionsContainer.innerHTML = '';
 
-  const correctAnswer = currentQ.answer;
-
-  // Gather distractors from other questions in the pool
-  const distractors = currentQuizPool
-    .filter((q) => q._id !== currentQ._id && q.answer && q.answer !== correctAnswer)
-    .map((q) => q.answer);
-
-  // Pick up to 3 distractors
-  const shuffledDistractors = [...distractors].sort(() => 0.5 - Math.random()).slice(0, 3);
-
-  // Combine and shuffle choices
-  const choices = [correctAnswer, ...shuffledDistractors].sort(() => 0.5 - Math.random());
+  const correctAnswer = currentQ.answer.trim();
+  const choices = currentQ.questionType === 'true-false'
+    ? ['True', 'False']
+    : [...new Set((currentQ.choices || []).map((choice) => choice.trim()))].sort(() => 0.5 - Math.random());
 
   choices.forEach((choiceText) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'quiz-option-btn';
     btn.innerHTML = `<span class="choice-bullet">⚪</span> <span class="choice-text">${formatText(choiceText)}</span>`;
+    btn.dataset.correct = String(choiceText.trim().toLowerCase() === correctAnswer.toLowerCase());
 
     btn.addEventListener('click', () => {
       // Disable all option buttons
       const allBtns = quizOptionsContainer.querySelectorAll('.quiz-option-btn');
       allBtns.forEach((b) => (b.disabled = true));
 
-      const isCorrect = choiceText.trim() === correctAnswer.trim();
+      const isCorrect = btn.dataset.correct === 'true';
 
       if (isCorrect) {
         btn.classList.add('correct');
@@ -3465,7 +3617,7 @@ function renderMcqOptions(currentQ) {
 
         // Highlight correct button
         allBtns.forEach((b) => {
-          if (b.innerText.includes(correctAnswer.trim())) {
+          if (b.dataset.correct === 'true') {
             b.classList.add('correct');
             b.querySelector('.choice-bullet').textContent = '✅';
           }
@@ -3896,15 +4048,16 @@ function renderCurrentOralQuestion() {
   }
 
   // Question stage
-  if (oralQuestionText) oralQuestionText.textContent = q.question || 'Explain the concept.';
+  if (oralQuestionText) oralQuestionText.textContent = [q.questionHeading, q.question || 'Explain the concept.'].filter(Boolean).join(' — ');
 
   // Diagram handling
   if (oralDiagramWrap && oralDiagramImg) {
-    if (q.imageUrl && q.imageUrl.trim()) {
-      oralDiagramImg.src = q.imageUrl.trim();
+    const oralImageUrl = (q.questionImageUrl || q.imageUrl || '').trim();
+    if (oralImageUrl) {
+      oralDiagramImg.src = oralImageUrl;
       oralDiagramWrap.classList.remove('hidden');
       oralDiagramImg.onclick = () => {
-        if (typeof openLightbox === 'function') openLightbox(q.imageUrl.trim());
+        if (typeof openLightbox === 'function') openLightbox(oralImageUrl);
       };
     } else {
       oralDiagramWrap.classList.add('hidden');
@@ -3925,7 +4078,7 @@ function renderCurrentOralQuestion() {
 
   // Speak question
   const selectedLang = oralTestLangSelect ? oralTestLangSelect.value : 'indian_english';
-  speakMascotVoice(`Question ${qNum}. ${q.question}`, selectedLang);
+  speakMascotVoice(`Question ${qNum}. ${q.questionHeading ? `${q.questionHeading}. ` : ''}${q.question}`, selectedLang);
 }
 
 // Oral Speech Recognition Toggle
@@ -4079,6 +4232,7 @@ function evaluateOralAnswer(isSkip = false) {
 
   // Save record
   oralUserAnswersRecord.push({
+    questionHeading: q.questionHeading || '',
     question: q.question,
     expectedAnswer: expectedAnswer,
     studentAnswer: studentText || '(Skipped / No answer spoken)',
@@ -4176,7 +4330,7 @@ function showOralTestResults() {
 
       row.innerHTML = `
         <div class="breakdown-top">
-          <span class="breakdown-q">${idx + 1}. ${rec.question}</span>
+          <span class="breakdown-q">${idx + 1}. ${rec.questionHeading ? `${formatText(rec.questionHeading)} — ` : ''}${formatText(rec.question)}</span>
           <span class="breakdown-marks ${markClass}">${rec.score} / ${rec.maxScore} Marks</span>
         </div>
         <div class="breakdown-spoken"><strong>Your Response:</strong> "${rec.studentAnswer}"</div>
@@ -4209,9 +4363,9 @@ function printOralScorecard() {
   oralUserAnswersRecord.forEach((rec, idx) => {
     rowsHtml += `
       <div style="margin-bottom: 1rem; padding-bottom: 0.8rem; border-bottom: 1px solid #ddd;">
-        <div style="font-weight: 700; font-size: 1rem; color: #1e1938;">Q${idx + 1}: ${rec.question} <span style="float: right; color: ${rec.score === 2 ? '#15803d' : '#b45309'};">[Marks: ${rec.score}/${rec.maxScore}]</span></div>
-        <div style="font-size: 0.9rem; color: #444; margin-top: 0.3rem;"><strong>Student's Spoken Answer:</strong> "${rec.studentAnswer}"</div>
-        <div style="font-size: 0.85rem; color: #047857; margin-top: 0.2rem; background: #f0fdf4; padding: 0.3rem 0.5rem; border-radius: 4px;"><strong>Textbook Key Concept:</strong> ${rec.expectedAnswer}</div>
+        <div style="font-weight: 700; font-size: 1rem; color: #1e1938;">Q${idx + 1}: ${rec.questionHeading ? `${formatText(rec.questionHeading)} — ` : ''}${formatText(rec.question)} <span style="float: right; color: ${rec.score === 2 ? '#15803d' : '#b45309'};">[Marks: ${rec.score}/${rec.maxScore}]</span></div>
+        <div style="font-size: 0.9rem; color: #444; margin-top: 0.3rem;"><strong>Student's Spoken Answer:</strong> "${formatText(rec.studentAnswer)}"</div>
+        <div style="font-size: 0.85rem; color: #047857; margin-top: 0.2rem; background: #f0fdf4; padding: 0.3rem 0.5rem; border-radius: 4px;"><strong>Textbook Key Concept:</strong> ${formatText(rec.expectedAnswer)}</div>
       </div>
     `;
   });
@@ -4518,7 +4672,7 @@ function categorizeMindMapData(questions) {
       shortTitle: short,
       question: q.question,
       answer: q.answer,
-      imageUrl: q.imageUrl
+      imageUrl: q.questionImageUrl || q.imageUrl
     };
 
     if (hasImg) {

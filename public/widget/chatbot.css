@@ -3499,8 +3499,8 @@ body.dark-mode .academic-menu-overlay .m-pill {
   display: none;
 }
 
-box-shadow: 0 6px 20px rgba(245, 158, 11, 0.2);
-}
+/* box-shadow: 0 6px 20px rgba(245, 158, 11, 0.2);
+} */
 
 .tool-chip.lesson-chip {
   border-color: rgba(16, 185, 129, 0.35);
@@ -6709,5 +6709,101 @@ body.dark-mode .spotlight-close {
   .mindmap-header-controls,
   .concept-spotlight-drawer {
     display: none !important;
+  }
+}
+/* Shared question headings and structured answer choices in printable tools. */
+.activity-group-heading {
+  margin: 1rem 0 0.55rem;
+  padding: 0.45rem 0.7rem;
+  border-left: 4px solid #6366f1;
+  border-radius: 0 7px 7px 0;
+  background: #eef2ff;
+  color: #312e81;
+  font-weight: 800;
+  break-after: avoid;
+}
+
+.activity-group-heading:first-child {
+  margin-top: 0;
+}
+
+/* Keep a heading visually attached only to the questions assigned to it. */
+.worksheet-activity-group,
+.testpaper-activity-group {
+  border: 1px solid #d8dcfa;
+  border-left: 4px solid #6366f1;
+  border-radius: 9px;
+  padding: 0.35rem 0.75rem;
+  background: #fafaff;
+  break-inside: avoid;
+}
+
+.worksheet-activity-group .activity-group-heading,
+.testpaper-activity-group .activity-group-heading {
+  border-left: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #e0e7ff;
+  margin: 0 0 0.35rem;
+  padding: 0.45rem 0.2rem;
+  background: transparent;
+}
+
+.worksheet-activity-group .worksheet-q-item {
+  border-left: 0;
+  border-radius: 0;
+  padding-left: 0.2rem;
+  padding-right: 0.2rem;
+}
+
+.worksheet-single-question {
+  break-inside: avoid;
+}
+
+.testpaper-activity-group .tp-q-item:last-child {
+  margin-bottom: 0.25rem;
+}
+
+.worksheet-count-hint {
+  display: block;
+  margin: -0.35rem 0 0.55rem;
+  color: #64748b;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.tp-type-chips {
+  flex-wrap: wrap;
+}
+
+.activity-question-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  margin: 0.4rem 0 0.65rem 2.3rem;
+  color: #334155;
+}
+
+.activity-question-choices span {
+  min-width: 5rem;
+}
+
+.testpaper-activity-heading {
+  margin: 0.8rem 0 0.4rem;
+}
+
+.quiz-question-heading {
+  display: block;
+  margin-bottom: 0.4rem;
+  color: #6366f1;
+  font-size: 0.82em;
+  font-weight: 800;
+}
+
+@media print {
+  .activity-group-heading {
+    color: #1e1b4b !important;
+    background: #eef2ff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

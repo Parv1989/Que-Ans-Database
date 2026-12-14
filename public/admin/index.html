@@ -619,6 +619,24 @@
         <label>Chapter (e.g. Chapter 4, Chapter 1)
           <input type="text" id="qaChapterName" placeholder="e.g. Chapter 4" />
         </label>
+        <label>Question heading / activity section (optional)
+          <input type="text" id="qaQuestionHeading" placeholder="e.g. A. Change singular nouns to plural nouns" />
+          <span class="field-hint">Repeat the same heading on related questions. Worksheet and test paper will keep them grouped.</span>
+        </label>
+        <label>Question format
+          <select id="qaQuestionType">
+            <option value="short-answer">Short answer</option>
+            <option value="fill-blank">Fill in the blank / exercise item</option>
+            <option value="multiple-choice">Multiple choice</option>
+            <option value="true-false">True or false</option>
+          </select>
+        </label>
+        <label id="qaChoicesField" class="hidden">Choices (one per line; include the correct answer)
+          <textarea id="qaChoices" rows="4" placeholder="Goose&#10;Geese&#10;Foot&#10;Feet"></textarea>
+        </label>
+        <label>Marks
+          <input type="number" id="qaMarks" min="1" max="100" value="1" />
+        </label>
         <label>Alternate phrasings (comma separated, optional)
           <input type="text" id="qaKeywords" placeholder="e.g. refund, money back, return payment" />
         </label>
@@ -646,8 +664,20 @@
             <div id="qaMediaPreviewContent"></div>
           </div>
         </label>
+        <label>Question image URL (optional)
+          <div style="display:flex;gap:0.5rem;align-items:center;">
+            <input type="text" id="qaQuestionImageUrl" placeholder="Image or diagram shown with the question" style="flex:1;" />
+            <label class="ghost-btn" style="cursor:pointer;margin:0;white-space:nowrap;display:inline-flex;align-items:center;gap:0.35rem;font-size:0.82rem;padding:0.45rem 0.75rem;border-radius:8px;">
+              📁 Upload Question Image
+              <input type="file" id="qaQuestionImageFileInput" accept="image/*" style="display:none;" />
+            </label>
+          </div>
+          <div id="qaQuestionImageUploadStatus" style="font-size:0.76rem;color:#6366f1;margin-top:0.25rem;display:none;"></div>
+          <span class="field-hint">Use this for a worksheet/photo prompt; the existing attached media remains the answer image.</span>
+        </label>
         <div class="modal-actions">
           <button type="button" class="ghost-btn" id="qaCancelBtn">Cancel</button>
+          <button type="submit" class="ghost-btn" id="qaSaveAndAddBtn">Save &amp; Add Another</button>
           <button type="submit" class="primary-btn">Save</button>
         </div>
       </form>
@@ -659,9 +689,10 @@
     <div class="modal">
       <h3>Bulk upload questions</h3>
       <p class="muted">
-        CSV columns: <strong>question, answer, detailedAnswer, keywords, Image link, category, className, bookName, chapterName</strong>.
+        CSV columns: <strong>question, answer, detailedAnswer, keywords, Image link, Question Image, category, className, bookName, chapterName, questionHeading, questionType, choices, marks</strong>.
         Multiple keywords go in one cell separated by a semicolon ( ; ), e.g. <code>vikram;ujjain</code>.
         The <em>Image link</em> and <em>detailedAnswer</em> columns are optional. Column names are flexible — <code>detailed_answer</code>, <code>explanation</code>, <code>imageUrl</code> etc. also work.
+        Repeat <code>questionHeading</code> on related rows to group an activity. Use <code>short-answer</code>, <code>fill-blank</code>, <code>multiple-choice</code>, or <code>true-false</code>; separate MCQ choices with semicolons.
       </p>
       <button id="downloadTemplateBtn" class="ghost-btn" style="margin-bottom: 1rem;">Download CSV template</button>
       <form id="bulkForm">
@@ -694,6 +725,6 @@
     </div>
   </div>
 
-  <script src="admin.js"></script>
+  <script src="admin.js?v=2.5"></script>
 </body>
 </html>
